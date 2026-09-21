@@ -1,0 +1,21 @@
+{
+  "name": "claudex",
+  "version": "0.1.0",
+  "description": "A standalone local bridge between Claude Code and Codex: a shared file-backed mailbox exposed over MCP, with non-blocking Claude-side presence hooks. No server, no network, no tokens.",
+  "keywords": ["claude-code", "codex", "mcp", "bridge", "agents", "cli", "ipc", "orchestration"],
+  "type": "module",
+  "license": "MIT",
+  "author": "Arpan Nookala",
+  "repository": {"type": "git", "url": "git+https://github.com/arpan1221/claudex.git"},
+  "homepage": "https://github.com/arpan1221/claudex#readme",
+  "bugs": {"url": "https://github.com/arpan1221/claudex/issues"},
+  "bin": {"claudex": "bin/claudex.mjs"},
+  "files": ["bin", "scripts", "hooks", ".claude-plugin", ".mcp.json", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "whoami": "node bin/claudex.mjs whoami",
+    "watch": "node bin/claudex.mjs watch",
+    "init": "node bin/claudex.mjs init"
+  },
+  "engines": {"node": ">=18"}
+}

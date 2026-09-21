@@ -1,12 +1,9 @@
 {
-  "description": "Local, non-blocking event forwarding. No prompt content or tool output is retained.",
+  "description": "Non-blocking Claude-side presence: forwards session start/end, turn completion, and notifications into the local claudex bridge so a paired Codex session can see them. No prompt content, source files, or tool output are sent.",
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
-    "Notification": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
-    "PostToolUse": [{"matcher": "TaskCreate|TaskUpdate", "hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}],
-    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}]
+    "Notification": [{"hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/forward.mjs\"", "timeout": 3}]}]
   }
 }

@@ -1,8 +1,9 @@
 {
   "mcpServers": {
-    "agent-world": {
+    "claudex": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/mcp.mjs"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/mcp.mjs"],
+      "env": { "CLAUDEX_PEER": "claude" }
     }
   }
 }

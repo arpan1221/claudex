@@ -1,7 +1,8 @@
 {
-  "name": "agent-world",
-  "version": "0.5.0",
-  "description": "Local session notifications and scoped Claude/Codex orchestration with paired worktree dispatch and evidence submission.",
+  "name": "claudex",
+  "version": "0.1.0",
+  "description": "A standalone local bridge between Claude Code and Codex: a shared file-backed mailbox exposed over MCP, plus non-blocking Claude-side presence hooks. No server, no network, no tokens.",
   "author": {"name": "Arpan Nookala"},
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/arpan1221/claudex"
 }

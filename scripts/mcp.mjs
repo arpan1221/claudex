@@ -1,32 +1,67 @@
+// claudex MCP server (stdio JSON-RPC). Register it in both Claude Code and Codex; each side
+// identifies via CLAUDEX_PEER. All state is local files — this process opens no sockets.
 import { createInterface } from 'node:readline';
+import { context, send, inbox, peek, peers, whoami, APP, VERSION } from './bridge.mjs';
 
-const base = process.env.AGENT_WORLD_URL, token = process.env.AGENT_WORLD_WORKER_TOKEN;
+const ctx = context();
+
 const tools = [
-  ['world_get_work', 'Read this worker’s immutable assignment, policy, and available peers.', {}],
-  ['world_inbox', 'Read durable messages addressed to this worker.', {}],
-  ['world_send_message', 'Send a scoped, durable message to another worker in this run.', { toWorkerId: { type: 'string' }, body: { type: 'string' }, correlationId: { type: 'string' }, idempotencyKey: { type: 'string' } }, ['toWorkerId', 'body']],
-  ['world_submit', 'Submit a work claim and broker-hashed evidence files. This does not mark work accepted.', { summary: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, claims: { type: 'array', items: { type: 'string' } }, idempotencyKey: { type: 'string' } }, ['summary']],
-  ['world_review', 'Record an independent verdict. Paired runs require the current integrationId from world_get_work.', { targetAssignmentId: { type: 'string' }, integrationId: { type: 'string' }, verdict: { type: 'string', enum: ['pass', 'challenge', 'escalate'] }, findings: { type: 'array', items: { type: 'string' } }, idempotencyKey: { type: 'string' } }, ['targetAssignmentId', 'verdict']],
-  ['world_dispatch', 'Orchestrator only: launch one ready, pre-approved child assignment. Cannot add roles, models, scopes or permissions.', { assignmentId: { type: 'string' } }, ['assignmentId']],
-  ['world_integrate', 'Orchestrator only: combine both captured developer submissions in the integration worktree. Human approval is still required to execute gates.', {}]
-].map(([name, description, properties, required = []]) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } }));
-const routes = { world_get_work: 'work', world_inbox: 'inbox', world_send_message: 'message', world_submit: 'submit', world_review: 'review', world_dispatch: 'dispatch', world_integrate: 'integrate' };
-async function call(name, args) {
-  if (!base || !token || !routes[name]) throw Error('This session is not bound to an Agent World worker.');
-  const url = new URL('/agent/' + routes[name], base);
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw Error('Agent World only accepts its local loopback broker.');
-  const response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(args || {}), signal: AbortSignal.timeout(120000) });
-  const body = await response.json(); if (!response.ok) throw Error(body.error || 'Agent World request failed.'); return body;
+  ['bridge_whoami',
+    'Show your bridge identity: which peer you are (claude or codex), the shared room, and where messages are stored.',
+    {}, []],
+  ['bridge_send',
+    'Send a message to the other agent across the bridge. Defaults to broadcasting to everyone in the room.',
+    { body: { type: 'string', description: 'The message text to send.' },
+      to: { type: 'string', description: "Recipient peer name (e.g. 'codex' or 'claude'). Omit to broadcast to all." } },
+    ['body']],
+  ['bridge_inbox',
+    'Read new messages addressed to you (or broadcast) that you have not seen yet. Reading marks them as seen.',
+    {}, []],
+  ['bridge_peek',
+    'View the most recent messages in the room without marking anything as seen.',
+    { limit: { type: 'number', description: 'How many recent messages to return (default 20, max 200).' } },
+    []],
+  ['bridge_peers',
+    'List the peers that have posted in this room and when each was last seen.',
+    {}, []],
+].map(([name, description, properties, required]) => ({
+  name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
+}));
+
+function handle(name, args = {}) {
+  switch (name) {
+    case 'bridge_whoami': return whoami(ctx);
+    case 'bridge_send':
+      if (!args.body || !args.body.toString().trim()) throw new Error('body is required.');
+      return send(ctx, { to: args.to, body: args.body });
+    case 'bridge_inbox': return { messages: inbox(ctx) };
+    case 'bridge_peek': return { messages: peek(ctx, { limit: args.limit }) };
+    case 'bridge_peers': return { peers: peers(ctx) };
+    default: throw new Error('Unknown tool: ' + name);
+  }
 }
-function send(value) { process.stdout.write(JSON.stringify(value) + '\n'); }
+
+function reply(value) { process.stdout.write(JSON.stringify(value) + '\n'); }
+
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of rl) {
-  let request; try { request = JSON.parse(line); } catch { continue; }
-  if (request.id === undefined || request.id === null) continue;
+  let request;
+  try { request = JSON.parse(line); } catch { continue; }
+  if (request.id === undefined || request.id === null) continue; // notifications carry no id
   try {
-    if (request.method === 'initialize') send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'agent-world', version: '0.5.0' } } });
-    else if (request.method === 'tools/list') send({ jsonrpc: '2.0', id: request.id, result: { tools } });
-    else if (request.method === 'tools/call') { const result = await call(request.params?.name, request.params?.arguments); send({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }); }
-    else send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Method not found' } });
-  } catch (error) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: error.message } }); }
+    if (request.method === 'initialize') {
+      reply({ jsonrpc: '2.0', id: request.id, result: {
+        protocolVersion: '2025-06-18', capabilities: { tools: {} },
+        serverInfo: { name: APP, version: VERSION } } });
+    } else if (request.method === 'tools/list') {
+      reply({ jsonrpc: '2.0', id: request.id, result: { tools } });
+    } else if (request.method === 'tools/call') {
+      const result = handle(request.params?.name, request.params?.arguments);
+      reply({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+    } else {
+      reply({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Method not found' } });
+    }
+  } catch (error) {
+    reply({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: error.message } });
+  }
 }
