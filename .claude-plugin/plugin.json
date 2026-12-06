@@ -1,6 +1,6 @@
 {
   "name": "claudex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A standalone local bridge between Claude Code and Codex: a shared file-backed mailbox exposed over MCP, plus non-blocking Claude-side presence hooks. No server, no network, no tokens.",
   "author": {"name": "Arpan Nookala"},
   "license": "MIT",

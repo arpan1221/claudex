@@ -2,6 +2,7 @@
 // claudex CLI — watch the bridge, post to it, and print the config each tool needs.
 // Runs as the peer "cli" by default (override with CLAUDEX_PEER).
 import { context, send, inbox, peek, peers, whoami } from '../scripts/bridge.mjs';
+import { respondOnce, commandRunner, agyArgs } from '../scripts/respond.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 
@@ -42,6 +43,36 @@ switch (cmd) {
     }, 1000);
     break;
   }
+  case 'respond': {
+    // claudex respond --peer antigravity --agy
+    // claudex respond --peer codex -- codex exec "{prompt}"
+    const dash = rest.indexOf('--');
+    const opts = dash === -1 ? rest : rest.slice(0, dash);
+    const cmdv = dash === -1 ? [] : rest.slice(dash + 1);
+    const flag = (name) => { const i = opts.indexOf(name); return i === -1 ? null : (opts[i + 1] ?? ''); };
+    const peer = flag('--peer');
+    const every = Math.max(1, Number(flag('--every')) || 3) * 1000;
+    if (!peer || (!opts.includes('--agy') && !cmdv.length)) {
+      out('usage: claudex respond --peer <name> (--agy | -- <command> [args… with {prompt}]) [--every <seconds>]');
+      process.exit(1);
+    }
+    const me = context({ peer });
+    const runner = opts.includes('--agy')
+      ? commandRunner(flag('--agy-bin') || 'agy', agyArgs('{prompt}'))
+      : commandRunner(cmdv[0], cmdv.slice(1));
+    out(`responding for "${me.peer}" in room "${me.room}" every ${every / 1000}s (Ctrl-C to stop)…`);
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try { const n = await respondOnce(me, runner); if (n) out(`[respond] handled ${n} message(s)`); }
+      catch (e) { out(`[respond] error: ${e.message}`); }
+      finally { busy = false; }
+    };
+    tick();
+    setInterval(tick, every);
+    break;
+  }
   case 'init': {
     const mcp = join(root, 'scripts', 'mcp.mjs');
     out('# Claude Code — load the plugin from the repo root:');
@@ -56,5 +87,5 @@ switch (cmd) {
   }
   default:
     out('claudex — a local bridge between Claude Code and Codex');
-    out('usage: claudex <whoami | peers | peek [n] | read | send <msg> | watch | init>');
+    out('usage: claudex <whoami | peers | peek [n] | read | send <msg> | watch | respond … | init>');
 }

@@ -1,13 +1,13 @@
 // claudex — a local, file-backed mailbox shared by a Claude Code session and a Codex session.
 // No server and no network: every participant reads and writes the same directory on local
 // disk, so two independently launched MCP processes can exchange durable messages.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync, openSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export const APP = 'claudex';
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const DAY = 24 * 60 * 60 * 1000;
 
 function stateHome() {
@@ -104,6 +104,48 @@ export function inbox(ctx) {
   for (const m of mine) next.push(m.id);
   writeAtomic(cursorPath, JSON.stringify(next));
   return mine.map(view);
+}
+
+// Unread messages for me (same filter as inbox) WITHOUT advancing the read cursor.
+// `kinds` limits it to real messages by default: presence notes never need an answer.
+export function pending(ctx, { kinds = ['message'] } = {}) {
+  ensure(ctx);
+  const consumed = new Set(readJson(join(ctx.dir, `read-${ctx.peer}.json`), []) || []);
+  return allMessages(ctx)
+    .filter(m => m.from !== ctx.peer && (m.to === ctx.peer || m.to === 'all') && !consumed.has(m.id)
+      && (!kinds || kinds.includes(m.kind)))
+    .map(view);
+}
+
+// "Announce once" bookkeeping for automation (hooks, responders). A watcher CLAIMS a pending
+// message id by creating `claims-<peer>-<who>/<id>` with an exclusive create, which is atomic,
+// so when several watchers race (a Stop gate and a background wake waiter, two responders) exactly
+// one of them acts on each message. Claims are separate from the read cursor: claiming never marks
+// a message read; the agent still reads it through bridge_inbox. `who` names the watcher group.
+function claimDir(ctx, who) { return join(ctx.dir, `claims-${ctx.peer}-${clean(who, 'auto', 32)}`); }
+
+// Pending messages nobody in this watcher group has claimed yet.
+export function unannounced(ctx, who) {
+  let done;
+  try { done = new Set(readdirSync(claimDir(ctx, who))); } catch { done = new Set(); }
+  return pending(ctx).filter(m => !done.has(m.id));
+}
+
+// Try to claim one id; true only for the single caller that created the claim.
+export function claim(ctx, who, id) {
+  const dir = claimDir(ctx, who);
+  mkdirSync(dir, { recursive: true });
+  try { closeSync(openSync(join(dir, clean(id, 'x', 64)), 'wx')); return true; }
+  catch { return false; }
+}
+
+// Claim every id; return the ones THIS caller won. Drops claims for messages that no longer exist.
+export function markAnnounced(ctx, who, ids) {
+  ensure(ctx);
+  const won = ids.filter(id => claim(ctx, who, id));
+  const present = new Set(allMessages(ctx).map(m => m.id));
+  try { for (const f of readdirSync(claimDir(ctx, who))) if (!present.has(f)) rmSync(join(claimDir(ctx, who), f), { force: true }); } catch {}
+  return won;
 }
 
 // Recent messages, oldest-last, without touching any read cursor.

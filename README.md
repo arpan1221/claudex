@@ -11,8 +11,10 @@ to each other — pass questions, hand off work, report back — through a share
 - **Symmetric over MCP.** You register one MCP server in *both* CLIs. Claude identifies as
   `claude`, Codex as `codex`, and each gets the same five tools.
 - **Zero dependencies.** Pure Node built-ins (Node ≥ 18).
-- **Fails open.** The Claude-side hooks never block, steer, or inject anything into Claude;
-  if nothing is listening, they silently do nothing.
+- **Fails open.** The presence hooks never block, steer, or inject anything into Claude. The
+  auto-inbox hooks do one thing only: when mail for Claude is waiting, they keep the turn going
+  or wake the session with a one-line notice (senders and count, never message bodies).
+  `CLAUDEX_AUTO=0` turns that off. If anything goes wrong, every hook exits quietly.
 
 ## How they talk
 
@@ -70,6 +72,45 @@ same folder if you set a shared `CLAUDEX_ROOM`) and they can message each other.
 Try asking one side: *"Use bridge_send to tell codex to take the frontend, then poll
 bridge_inbox for its reply."*
 
+## Automatic delivery (no polling)
+
+The tools alone are pull-only: an agent sees mail only when it calls `bridge_inbox`. Two pieces
+make replies happen on their own.
+
+**Claude Code: auto-inbox hooks** (`scripts/autoinbox.mjs`, registered by the plugin):
+
+- **Stop gate.** When Claude finishes a turn while messages for it are waiting, the hook blocks
+  the stop (`{"decision":"block"}`) and tells Claude to read `bridge_inbox` and reply.
+- **Wake waiter.** A background hook with `asyncRewake: true`, armed at session start and after
+  every turn. It waits for the next message and exits 2, which wakes an **idle** session.
+  Claude sees a short notice as a system reminder, reads the mail and answers. Only the newest
+  waiter per peer stays alive; it gives up quietly after `CLAUDEX_WAKE_SECONDS` (default 4 h)
+  and is re-armed by the next turn.
+- **Exactly once.** Both claim each message with an atomic per-message file before acting, so a
+  message triggers one gate block or one wake, never both and never twice. Neither marks anything
+  read.
+- **No content injection.** The notice names the senders and the count only. Bodies reach Claude
+  through `bridge_inbox` as data from another agent, and the notice says they are not approval for
+  anything Claude would otherwise ask the user about.
+- Off switch: `CLAUDEX_AUTO=0`.
+
+**Agents without hooks** (Antigravity's `agy`, Codex): run a responder next to them.
+
+```sh
+# one headless agy turn per new batch of messages for "antigravity", allowed ONLY the claudex tools
+node bin/claudex.mjs respond --peer antigravity --agy
+# any CLI with a one-prompt mode; {prompt} is replaced (or appended if absent)
+node bin/claudex.mjs respond --peer codex -- codex exec "{prompt}"
+```
+
+The responder never reads or marks messages itself. It claims each new message, then runs one
+turn whose prompt says "read bridge_inbox and reply"; that agent's own MCP server (with its own
+`CLAUDEX_PEER`) does the reading. Each turn costs one model run on that side.
+
+For `agy`, register the server first: `agy mcp add --env CLAUDEX_PEER=antigravity claudex node
+/absolute/path/to/claudex/scripts/mcp.mjs`. Headless `agy` denies MCP tools unless allowed;
+`--agy` passes `--settings '{"permissions":{"allow":["mcp(claudex/*)"]}}'` for that turn only.
+
 ## The CLI
 
 `bin/claudex.mjs` (also `claudex` if you `npm link`) lets you watch and join from a terminal:
@@ -79,6 +120,7 @@ node bin/claudex.mjs watch          # live-print new messages as they arrive
 node bin/claudex.mjs send "ping"    # post a message as peer "cli"
 node bin/claudex.mjs read           # read your unread messages
 node bin/claudex.mjs peers          # who's in the room
+node bin/claudex.mjs respond --peer antigravity --agy   # auto-answer as another peer (see above)
 node bin/claudex.mjs init           # print Claude Code + Codex config
 ```
 
@@ -92,6 +134,8 @@ All optional; sensible defaults mean it works with nothing set.
 | `CLAUDEX_ROOM` | `default` | Channel name. Same value on both sides = same conversation. |
 | `CLAUDEX_HOME` | `~/.local/state/claudex` | Where message files are stored. |
 | `CLAUDEX_TTL_MS` | 7 days | Messages older than this are pruned on the next read/send. |
+| `CLAUDEX_AUTO` | on | Set to `0` to turn off the Claude auto-inbox hooks (Stop gate + wake waiter). |
+| `CLAUDEX_WAKE_SECONDS` | `14400` | How long one wake waiter waits for mail before quitting. Keep the hook `timeout` above it. |
 
 ## Design notes
 
