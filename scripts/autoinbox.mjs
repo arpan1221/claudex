@@ -11,7 +11,7 @@
 // atomic per-message claim file); neither marks anything read. Message bodies are never pasted
 // into Claude's context here: Claude reads them through the bridge_inbox tool, where they arrive
 // as data from another agent. Opt out with CLAUDEX_AUTO=0. Anything unexpected fails open (exit 0).
-import { readFileSync, writeFileSync, realpathSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, realpathSync, mkdirSync, appendFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { context, unannounced, markAnnounced } from './bridge.mjs';
@@ -59,6 +59,24 @@ export async function wake(ctx, { seconds = 14400, everyMs = 2000, sleep = (ms) 
   return null;
 }
 
+// One line per fire in <room>/autoinbox-<peer>.log, so "did the hook run, and what did it hand
+// Claude Code?" can be answered from disk. Best effort; never throws.
+function logFire(ctx, mode, detail) {
+  try { appendFileSync(join(ctx.dir, `autoinbox-${ctx.peer}.log`), `${new Date().toISOString()} ${mode} pid=${process.pid} ${detail}\n`); } catch {}
+}
+
+// Synchronous writes: on macOS a pipe write from process.stdout/stderr is ASYNC, and the
+// process.exit() right after it can drop the output, so Claude Code would see an empty block
+// (gate) or an empty wake (exit 2 with no text). fs.writeSync to fd 1/2 completes before exit.
+function emit(fd, text) {
+  const buf = Buffer.from(text);
+  let off = 0;
+  while (off < buf.length) {
+    try { off += writeSync(fd, buf, off); }
+    catch (e) { if (e.code === 'EAGAIN') continue; throw e; }
+  }
+}
+
 async function main() {
   const mode = process.argv[2];
   if (process.env.CLAUDEX_AUTO === '0') process.exit(0);
@@ -67,12 +85,14 @@ async function main() {
     // Drain stdin (the hook payload); the claims alone keep this loop-safe, so it is not needed.
     try { for await (const _ of process.stdin) { /* discard */ } } catch {}
     const out = gate(ctx);
-    if (out) process.stdout.write(JSON.stringify(out));
+    if (out) { emit(1, JSON.stringify(out)); logFire(ctx, 'gate-block', out.reason.slice(0, 80)); }
     process.exit(0);
   }
   if (mode === 'wake') {
+    logFire(ctx, 'wake-armed', '');
     const text = await wake(ctx, { seconds: Number(process.env.CLAUDEX_WAKE_SECONDS) || 14400 });
-    if (text) { process.stderr.write(text); process.exit(2); }
+    if (text) { emit(2, text); logFire(ctx, 'wake-exit2', text.slice(0, 80)); process.exit(2); }
+    logFire(ctx, 'wake-quiet', '');
     process.exit(0);
   }
   process.exit(0);
